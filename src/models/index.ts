@@ -1,0 +1,26 @@
+export type { 
+  Conversation, 
+  CreateConversationData, 
+  UpdateConversationData 
+} from './Conversation.js';
+ 
+export type { 
+  Message, 
+  CreateMessageData, 
+  ConversationContext, 
+  ConversationStats,
+  MessagePreview 
+} from './Message.js';
+
+export type {
+  UserProfile,
+  UserProfileUpdate
+} from './UserProfile.js';
+
+export { OnboardingStep, ONBOARDING_QUESTIONS } from './UserProfile.js';
+
+export type {
+  KnowledgeBase,
+  KnowledgeDataItem,
+  SemanticSearchResult
+} from './KnowledgeBase.js';
