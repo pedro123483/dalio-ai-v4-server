@@ -377,10 +377,11 @@ async function generateAudioWithElevenLabs(text, voiceId = defaultVoiceId) {
         // Criar nome único para o arquivo
         const timestamp = Date.now();
         const fileName = `audio_${timestamp}.mp3`;
-        const filePath = path.join("./audio", fileName);
+        const audioDir = process.env.NODE_ENV === 'production' ? '/tmp/audio' : './audio';
+        const filePath = path.join(audioDir, fileName);
         // Garantir que o diretório existe
-        if (!fs.existsSync("./audio")) {
-            fs.mkdirSync("./audio", { recursive: true });
+        if (!fs.existsSync(audioDir)) {
+            fs.mkdirSync(audioDir, { recursive: true });
         }
         // Converter ReadableStream para Buffer e salvar
         const chunks = [];
