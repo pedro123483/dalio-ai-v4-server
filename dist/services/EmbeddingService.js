@@ -44,20 +44,70 @@ export class EmbeddingService {
         }
     }
     /**
-     * Carrega dados do data.json
+     * Carrega dados do new_data.json
      */
     loadDataFromJson() {
         try {
-            const dataPath = path.join(process.cwd(), 'src', 'database', 'data.json');
+            const dataPath = path.join(process.cwd(), 'src', 'database', 'new_data.json');
             const fileContent = fs.readFileSync(dataPath, 'utf-8');
-            const data = JSON.parse(fileContent);
-            console.log(`📚 ${data.length} documentos carregados do data.json`);
+            const rawData = JSON.parse(fileContent);
+            // Mapear novo formato para formato esperado
+            const data = rawData.map((item) => {
+                // Extrair domínio da URL como source
+                let source = 'Web';
+                try {
+                    const urlObj = new URL(item.url);
+                    source = urlObj.hostname.replace('www.', '');
+                }
+                catch (e) {
+                    // Se URL inválida, usar "Web" como padrão
+                }
+                // Extrair tags do conteúdo (palavras-chave comuns)
+                const tags = this.extractTagsFromContent(item.title, item.snippet);
+                return {
+                    source: source,
+                    title: item.title,
+                    content: item.snippet,
+                    tags: tags,
+                    last_updated: item.last_updated || item.date
+                };
+            });
+            console.log(`📚 ${data.length} documentos carregados do new_data.json`);
             return data;
         }
         catch (error) {
-            console.error('Erro ao carregar data.json:', error);
+            console.error('Erro ao carregar new_data.json:', error);
             throw error;
         }
+    }
+    /**
+     * Extrai tags relevantes do título e conteúdo
+     */
+    extractTagsFromContent(title, content) {
+        const text = `${title} ${content}`.toLowerCase();
+        const tags = [];
+        // Palavras-chave relacionadas a investimentos
+        const keywords = [
+            'geração z', 'gen z', 'jovens', 'investimento', 'investimentos',
+            'criptomoedas', 'bitcoin', 'ethereum', 'cripto',
+            'renda fixa', 'renda variável', 'ações', 'bolsa', 'b3',
+            'tesouro direto', 'cdb', 'lci', 'lca',
+            'educação financeira', 'poupança', 'economia',
+            'etf', 'fundos', 'fundos imobiliários', 'fii',
+            'esg', 'sustentabilidade',
+            'nubank', 'xp', 'btg'
+        ];
+        keywords.forEach(keyword => {
+            if (text.includes(keyword)) {
+                // Capitalizar primeira letra
+                const tag = keyword.charAt(0).toUpperCase() + keyword.slice(1);
+                if (!tags.includes(tag)) {
+                    tags.push(tag);
+                }
+            }
+        });
+        // Limitar a 5 tags
+        return tags.slice(0, 5);
     }
     /**
      * Processa e salva todos os documentos do data.json com embeddings
