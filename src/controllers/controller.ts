@@ -616,25 +616,25 @@ export const handleWebhook = async (req: Request, res: Response) => {
         }
 
         // Verificar conteúdo malicioso com modelo customizado
-        // const out = await query({ inputs: messageText });
+        const out = await query({ inputs: messageText });
         
         // Verificar se o conteúdo é malicioso (score > 70%)
-        // const classificationResult = Array.isArray(out) ? out[0] : out;
-        // const isMalicious = classificationResult?.score >= 0.7;
+        const classificationResult = Array.isArray(out) ? out[0] : out;
+        const isMalicious = classificationResult?.score >= 0.7;
         
-        // if (isMalicious) {
+        if (isMalicious) {
           
-        //   // Enviar mensagem padrão para conteúdo malicioso
-        //   const maliciousMessage = "⚠️ Desculpe, mas não posso responder a esse tipo de conteúdo. Vamos manter nossa conversa focada em educação financeira e investimentos de forma respeitosa e construtiva. Como posso te ajudar com suas finanças hoje? 💰";
+          // Enviar mensagem padrão para conteúdo malicioso
+          const maliciousMessage = "⚠️ Desculpe, mas não posso responder a esse tipo de conteúdo. Vamos manter nossa conversa focada em educação financeira e investimentos de forma respeitosa e construtiva. Como posso te ajudar com suas finanças hoje? 💰";
           
-        //   await sendWhatsAppMessage(from, maliciousMessage);
+          await sendWhatsAppMessage(from, maliciousMessage);
           
-        //   // Salvar mensagem de alerta no banco
-        //   await saveBotMessage(from, maliciousMessage, "content-filter", false);
+          // Salvar mensagem de alerta no banco
+          await saveBotMessage(from, maliciousMessage, "content-filter", false);
           
-        //   // Pular para próxima mensagem sem processar
-        //   continue;
-        // }
+          // Pular para próxima mensagem sem processar
+          continue;
+        }
 
         // Salvar mensagem do usuário no banco (se não foi salva no onboarding)
         if (!needsOnboarding) {
