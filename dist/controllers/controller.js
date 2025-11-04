@@ -4,7 +4,7 @@ import fs from "fs";
 import path from "path";
 import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js";
 import dotenv from "dotenv";
-import { conversationService, messageService } from "../services/index.js";
+import { conversationService, messageService, personaService } from "../services/index.js";
 import onboardingService from "../services/OnboardingService.js";
 import embeddingService from "../services/EmbeddingService.js";
 import { DALIO_AI_PROMPT } from "../lib/utils/prompt.js";
@@ -28,9 +28,32 @@ function getElevenLabsClient() {
     }
     return elevenlabs;
 }
+function formatStyleGuidelines(guidelines) {
+    if (!guidelines || Object.keys(guidelines).length === 0) {
+        return '';
+    }
+    const formattedEntries = Object.entries(guidelines)
+        .map(([key, value]) => {
+        const normalizedKey = key.replace(/_/g, ' ');
+        if (Array.isArray(value)) {
+            return `- ${normalizedKey}: ${value.join(', ')}`;
+        }
+        if (typeof value === 'object' && value !== null) {
+            return `- ${normalizedKey}: ${JSON.stringify(value)}`;
+        }
+        return `- ${normalizedKey}: ${String(value)}`;
+    })
+        .join('\n');
+    return `\n\n**INSTRUÇÕES DE ESTILO DA PERSONA:**\n${formattedEntries}`;
+}
 // Função para gerar prompt com contexto da conversa, perfil do usuário e RAG
 async function generateContextualPrompt(whatsappNumber, currentMessage) {
     try {
+        const { persona, profile: ensuredProfile } = await personaService.ensurePersonaForUser(whatsappNumber, {
+            assignedBy: 'contextual-prompt',
+            reason: 'ensure-persona-before-response'
+        });
+        const userProfile = ensuredProfile ?? await onboardingService.getUserProfile(whatsappNumber);
         // 1. BUSCAR CONHECIMENTO RELEVANTE (RAG)
         console.log(`🔍 Buscando conhecimento relevante para: "${currentMessage.substring(0, 50)}..."`);
         const relevantContent = await embeddingService.searchRelevantContent(currentMessage, 3, // Top 3 documentos mais relevantes
@@ -47,12 +70,13 @@ async function generateContextualPrompt(whatsappNumber, currentMessage) {
         else {
             console.log('⚠️ Nenhum documento relevante encontrado na base');
         }
-        // 2. BUSCAR PERFIL DO USUÁRIO
-        const userProfile = await onboardingService.getUserProfile(whatsappNumber);
-        // 3. BUSCAR HISTÓRICO DA CONVERSA
+        // 2. BUSCAR HISTÓRICO DA CONVERSA
         const context = await conversationService.getContextForAI(whatsappNumber, 6);
-        // 4. MONTAR PROMPT DO SISTEMA COM TODAS AS INFORMAÇÕES
-        let enhancedSystemPrompt = DALIO_AI_PROMPT;
+        // 3. MONTAR PROMPT DO SISTEMA COM TODAS AS INFORMAÇÕES
+        let enhancedSystemPrompt = persona?.system_prompt ?? DALIO_AI_PROMPT;
+        if (persona?.style_guidelines) {
+            enhancedSystemPrompt += formatStyleGuidelines(persona.style_guidelines);
+        }
         // Adicionar perfil do usuário
         if (userProfile && userProfile.profile_step >= 6) {
             enhancedSystemPrompt += `\n\n**PERFIL DO USUÁRIO:**
@@ -69,6 +93,9 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
             enhancedSystemPrompt += ragContext;
             enhancedSystemPrompt += `\n**IMPORTANTE:** Use o conhecimento acima para embasar suas respostas. Cite as fontes quando relevante (ex: "Segundo a B3..." ou "De acordo com o Nubank...").`;
         }
+        if (persona?.default_disclaimer) {
+            enhancedSystemPrompt += `\n\n**LEMBRE-SE:** ${persona.default_disclaimer}`;
+        }
         // Montar contexto da conversa
         let contextText = "";
         if (context.length > 0) {
@@ -81,7 +108,9 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
         }
         return {
             systemPrompt: enhancedSystemPrompt,
-            userPrompt: contextText + `USUÁRIO: ${currentMessage}`
+            userPrompt: contextText + `USUÁRIO: ${currentMessage}`,
+            persona: persona ?? null,
+            userProfile: userProfile ?? null
         };
     }
     catch (error) {
@@ -89,13 +118,19 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
         // Fallback para mensagem sem contexto RAG
         return {
             systemPrompt: DALIO_AI_PROMPT,
-            userPrompt: `Responde a seguinte mensagem: ${currentMessage}`
+            userPrompt: `Responde a seguinte mensagem: ${currentMessage}`,
+            persona: null,
+            userProfile: null
         };
     }
 }
 // Função para salvar mensagem do usuário
 async function saveUserMessage(whatsappNumber, messageText, messageType = 'text') {
     try {
+        await personaService.ensurePersonaForUser(whatsappNumber, {
+            assignedBy: 'message-log',
+            reason: 'user-message'
+        });
         // Buscar ou criar conversa usando o novo service
         const conversation = await conversationService.getOrCreateConversation(whatsappNumber);
         // Salvar mensagem do usuário usando o novo messageService
@@ -106,10 +141,10 @@ async function saveUserMessage(whatsappNumber, messageText, messageType = 'text'
     }
 }
 // Função para salvar mensagem do bot
-async function saveBotMessage(whatsappNumber, messageText, aiModel = 'gpt-4o-mini', hasAudio = false, voiceId, tokensUsed) {
+async function saveBotMessage(whatsappNumber, messageText, aiModel = 'gpt-4o-mini', hasAudio = false, voiceId, tokensUsed, metadata) {
     try {
         // Salvar mensagem do bot usando o novo messageService
-        await messageService.saveBotMessage(whatsappNumber, messageText, aiModel, hasAudio, voiceId, tokensUsed);
+        await messageService.saveBotMessage(whatsappNumber, messageText, aiModel, hasAudio, voiceId, tokensUsed, undefined, metadata);
     }
     catch (error) {
         console.error('Erro ao salvar mensagem do bot:', error);
@@ -496,25 +531,29 @@ export const handleWebhook = async (req, res) => {
                     console.log(`✅ Onboarding completo para ${from}`);
                 }
                 // Verificar conteúdo malicioso com modelo customizado
-                // const out = await query({ inputs: messageText });
+                const out = await query({ inputs: messageText });
                 // Verificar se o conteúdo é malicioso (score > 70%)
-                // const classificationResult = Array.isArray(out) ? out[0] : out;
-                // const isMalicious = classificationResult?.score >= 0.7;
-                // if (isMalicious) {
-                //   // Enviar mensagem padrão para conteúdo malicioso
-                //   const maliciousMessage = "⚠️ Desculpe, mas não posso responder a esse tipo de conteúdo. Vamos manter nossa conversa focada em educação financeira e investimentos de forma respeitosa e construtiva. Como posso te ajudar com suas finanças hoje? 💰";
-                //   await sendWhatsAppMessage(from, maliciousMessage);
-                //   // Salvar mensagem de alerta no banco
-                //   await saveBotMessage(from, maliciousMessage, "content-filter", false);
-                //   // Pular para próxima mensagem sem processar
-                //   continue;
-                // }
+                const classificationResult = Array.isArray(out) ? out[0] : out;
+                const isMalicious = classificationResult?.score >= 0.7;
+                if (isMalicious) {
+                    // Enviar mensagem padrão para conteúdo malicioso
+                    const maliciousMessage = "⚠️ Desculpe, mas não posso responder a esse tipo de conteúdo. Vamos manter nossa conversa focada em educação financeira e investimentos de forma respeitosa e construtiva. Como posso te ajudar com suas finanças hoje? 💰";
+                    await sendWhatsAppMessage(from, maliciousMessage);
+                    // Salvar mensagem de alerta no banco
+                    await saveBotMessage(from, maliciousMessage, "content-filter", false);
+                    // Pular para próxima mensagem sem processar
+                    continue;
+                }
                 // Salvar mensagem do usuário no banco (se não foi salva no onboarding)
                 if (!needsOnboarding) {
                     await saveUserMessage(from, messageText, messageType);
                 }
                 // Gerar prompt com contexto da conversa
-                const { systemPrompt, userPrompt } = await generateContextualPrompt(from, messageText);
+                const { systemPrompt, userPrompt, persona } = await generateContextualPrompt(from, messageText);
+                const personaVoiceId = persona?.voice_id ?? defaultVoiceId;
+                const personaMetadata = persona
+                    ? { personaId: persona.id, personaSlug: persona.slug }
+                    : undefined;
                 // Verificar se o usuário quer um áudio
                 if (messageText?.toLowerCase().includes("áudio") ||
                     messageText?.toLowerCase().includes("audio")) {
@@ -526,9 +565,9 @@ export const handleWebhook = async (req, res) => {
                             prompt: userPrompt,
                         });
                         // Gerar e enviar áudio com ElevenLabs
-                        await generateAndSendAudio(from, response.text, "bJrNspxJVFovUxNBQ0wh");
+                        await generateAndSendAudio(from, response.text, personaVoiceId);
                         // Salvar resposta do bot no banco
-                        await saveBotMessage(from, response.text, "gpt-4o-mini", true, "bJrNspxJVFovUxNBQ0wh", response.usage?.totalTokens);
+                        await saveBotMessage(from, response.text, "gpt-4o-mini", true, personaVoiceId, response.usage?.totalTokens, personaMetadata);
                     }
                     catch (error) {
                         console.error("Erro ao gerar/enviar áudio:", error);
@@ -543,7 +582,7 @@ export const handleWebhook = async (req, res) => {
                             });
                             await sendFallbackResponse(from, response.text);
                             // Salvar resposta do bot no banco
-                            await saveBotMessage(from, `${fallbackMessage}\n\n${response.text}`, "gpt-4o-mini", false, undefined, response.usage?.totalTokens);
+                            await saveBotMessage(from, `${fallbackMessage}\n\n${response.text}`, "gpt-4o-mini", false, undefined, response.usage?.totalTokens, personaMetadata);
                         }
                         catch (fallbackError) {
                             console.error("Erro no fallback:", fallbackError);
@@ -561,14 +600,14 @@ export const handleWebhook = async (req, res) => {
                         // Enviar resposta automática em partes
                         await sendConversationalResponse(from, response.text);
                         // Salvar resposta do bot no banco
-                        await saveBotMessage(from, response.text, "gpt-4o-mini", false, undefined, response.usage?.totalTokens);
+                        await saveBotMessage(from, response.text, "gpt-4o-mini", false, undefined, response.usage?.totalTokens, personaMetadata);
                     }
                     catch (error) {
                         console.error("Erro ao gerar resposta:", error);
                         const errorMessage = "Desculpe, estou com dificuldades técnicas no momento. Tente novamente em alguns instantes.";
                         await sendErrorResponse(from, errorMessage);
                         // Salvar mensagem de erro
-                        await saveBotMessage(from, errorMessage, "error");
+                        await saveBotMessage(from, errorMessage, "error", false, undefined, undefined, personaMetadata);
                     }
                 }
             }

@@ -8,7 +8,7 @@ export class MessageRepository {
             const result = await sql `
         INSERT INTO messages (
           conversation_id, whatsapp_number, message_text, message_type,
-          sender, ai_model, tokens_used, has_audio, voice_id, created_at, metadata
+          sender, ai_model, tokens_used, has_audio, voice_id, created_at, metadata, persona_id
         )
         VALUES (
           ${data.conversation_id},
@@ -21,7 +21,8 @@ export class MessageRepository {
           ${data.has_audio || false},
           ${data.voice_id || null},
           NOW(),
-          ${JSON.stringify(data.metadata || null)}
+          ${data.metadata ? JSON.stringify(data.metadata) : null},
+          ${data.persona_id ?? null}
         )
         RETURNING *
       `;

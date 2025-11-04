@@ -58,6 +58,9 @@ export class UserProfileRepository {
         goals: updates.goals ?? currentProfile.goals,
         income_range: updates.income_range ?? currentProfile.income_range,
         experience_level: updates.experience_level ?? currentProfile.experience_level,
+        persona_id: updates.persona_id ?? currentProfile.persona_id,
+        persona_preferences: updates.persona_preferences ?? currentProfile.persona_preferences ?? null,
+        persona_assigned_at: updates.persona_assigned_at ?? currentProfile.persona_assigned_at,
         completed_at: updates.completed_at ?? currentProfile.completed_at
       };
 
@@ -71,6 +74,9 @@ export class UserProfileRepository {
           goals = ${updatedData.goals ? JSON.stringify(updatedData.goals) : null}::jsonb,
           income_range = ${updatedData.income_range},
           experience_level = ${updatedData.experience_level},
+          persona_id = ${updatedData.persona_id},
+          persona_preferences = ${updatedData.persona_preferences ? JSON.stringify(updatedData.persona_preferences) : null}::jsonb,
+          persona_assigned_at = ${updatedData.persona_assigned_at},
           completed_at = ${updatedData.completed_at},
           updated_at = NOW()
         WHERE whatsapp_number = ${whatsappNumber}
@@ -136,6 +142,9 @@ export class UserProfileRepository {
       goals: row.goals ? (typeof row.goals === 'string' ? JSON.parse(row.goals) : row.goals) : undefined,
       income_range: row.income_range,
       experience_level: row.experience_level,
+      persona_id: row.persona_id,
+      persona_preferences: row.persona_preferences ? (typeof row.persona_preferences === 'string' ? JSON.parse(row.persona_preferences) : row.persona_preferences) : null,
+      persona_assigned_at: row.persona_assigned_at,
       created_at: row.created_at,
       updated_at: row.updated_at,
       completed_at: row.completed_at

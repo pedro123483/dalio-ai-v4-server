@@ -7,6 +7,9 @@ export interface UserProfile {
   goals?: string[];
   income_range?: string;
   experience_level?: string;
+  persona_id?: number;
+  persona_preferences?: Record<string, unknown> | null;
+  persona_assigned_at?: Date;
   created_at?: Date;
   updated_at?: Date;
   completed_at?: Date;

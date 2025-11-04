@@ -9,6 +9,7 @@ export interface Message {
   tokens_used?: number;
   has_audio?: boolean;
   voice_id?: string;
+  persona_id?: number;
   created_at?: Date;
   metadata?: any;
 }
@@ -23,6 +24,7 @@ export interface CreateMessageData {
   tokens_used?: number;
   has_audio?: boolean;
   voice_id?: string;
+  persona_id?: number;
   metadata?: any;
 }
 

@@ -25,6 +25,23 @@ export async function initializeTables(): Promise<void> {
     await sql`CREATE EXTENSION IF NOT EXISTS vector`;
     console.log('✅ Extensão pgvector habilitada');
 
+    // Criar tabela de personas
+    await sql`
+      CREATE TABLE IF NOT EXISTS personas (
+        id SERIAL PRIMARY KEY,
+        slug VARCHAR(50) UNIQUE NOT NULL,
+        display_name VARCHAR(100) NOT NULL,
+        description TEXT,
+        system_prompt TEXT NOT NULL,
+        style_guidelines JSONB,
+        voice_id VARCHAR(100),
+        default_disclaimer TEXT,
+        rag_filters JSONB,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+        updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+      );
+    `;
+
     // Criar tabela de conversas
     await sql`
       CREATE TABLE IF NOT EXISTS conversations (
@@ -51,7 +68,8 @@ export async function initializeTables(): Promise<void> {
         has_audio BOOLEAN DEFAULT false,
         voice_id VARCHAR(100),
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
-        metadata JSONB
+        metadata JSONB,
+        persona_id INTEGER REFERENCES personas(id)
       );
     `;
 
@@ -66,9 +84,30 @@ export async function initializeTables(): Promise<void> {
         goals JSONB,
         income_range VARCHAR(50),
         experience_level VARCHAR(50),
+        persona_id INTEGER REFERENCES personas(id),
+        persona_preferences JSONB,
+        persona_assigned_at TIMESTAMP WITH TIME ZONE,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         completed_at TIMESTAMP WITH TIME ZONE
+      );
+    `;
+
+    // Garantir colunas adicionais (para bases existentes)
+    await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS persona_id INTEGER REFERENCES personas(id);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_id INTEGER REFERENCES personas(id);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_preferences JSONB;`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_assigned_at TIMESTAMP WITH TIME ZONE;`;
+
+    // Criar tabela de histórico de personas
+    await sql`
+      CREATE TABLE IF NOT EXISTS user_persona_history (
+        id SERIAL PRIMARY KEY,
+        user_id VARCHAR(50) NOT NULL,
+        persona_id INTEGER REFERENCES personas(id),
+        assigned_by VARCHAR(100),
+        reason TEXT,
+        created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       );
     `;
 
@@ -106,6 +145,16 @@ export async function initializeTables(): Promise<void> {
     await sql`
       CREATE INDEX IF NOT EXISTS idx_user_profiles_whatsapp 
       ON user_profiles(whatsapp_number);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_user_profiles_persona 
+      ON user_profiles(persona_id);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_user_persona_history_user 
+      ON user_persona_history(user_id, created_at DESC);
     `;
 
     // Criar índice HNSW para busca vetorial eficiente (cosine distance)
