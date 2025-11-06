@@ -37,6 +37,8 @@ export async function initializeTables(): Promise<void> {
         voice_id VARCHAR(100),
         default_disclaimer TEXT,
         rag_filters JSONB,
+        tools JSONB,
+        matching_rules JSONB,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
       );
@@ -87,6 +89,11 @@ export async function initializeTables(): Promise<void> {
         persona_id INTEGER REFERENCES personas(id),
         persona_preferences JSONB,
         persona_assigned_at TIMESTAMP WITH TIME ZONE,
+        communication_style VARCHAR(50),
+        content_format_preference VARCHAR(50),
+        engagement_frequency VARCHAR(50),
+        learning_style VARCHAR(50),
+        interest_tags JSONB,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
         completed_at TIMESTAMP WITH TIME ZONE
@@ -96,8 +103,15 @@ export async function initializeTables(): Promise<void> {
     // Garantir colunas adicionais (para bases existentes)
     await sql`ALTER TABLE messages ADD COLUMN IF NOT EXISTS persona_id INTEGER REFERENCES personas(id);`;
     await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_id INTEGER REFERENCES personas(id);`;
+    await sql`ALTER TABLE personas ADD COLUMN IF NOT EXISTS tools JSONB;`;
+    await sql`ALTER TABLE personas ADD COLUMN IF NOT EXISTS matching_rules JSONB;`;
     await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_preferences JSONB;`;
     await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS persona_assigned_at TIMESTAMP WITH TIME ZONE;`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS communication_style VARCHAR(50);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS content_format_preference VARCHAR(50);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS engagement_frequency VARCHAR(50);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS learning_style VARCHAR(50);`;
+    await sql`ALTER TABLE user_profiles ADD COLUMN IF NOT EXISTS interest_tags JSONB;`;
 
     // Criar tabela de histórico de personas
     await sql`
@@ -150,6 +164,16 @@ export async function initializeTables(): Promise<void> {
     await sql`
       CREATE INDEX IF NOT EXISTS idx_user_profiles_persona 
       ON user_profiles(persona_id);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_user_profiles_communication_style
+      ON user_profiles(communication_style);
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_user_profiles_interest_tags
+      ON user_profiles USING gin (interest_tags);
     `;
 
     await sql`

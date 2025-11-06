@@ -14,7 +14,8 @@ export type {
 
 export type {
   UserProfile,
-  UserProfileUpdate
+  UserProfileUpdate,
+  OnboardingQuestion
 } from './UserProfile.js';
 
 export { OnboardingStep, ONBOARDING_QUESTIONS } from './UserProfile.js';

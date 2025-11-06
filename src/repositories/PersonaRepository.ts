@@ -3,7 +3,9 @@ import {
   Persona,
   CreatePersonaData,
   UpdatePersonaData,
-  UserPersonaHistory
+  UserPersonaHistory,
+  PersonaToolsConfig,
+  PersonaMatchingRules
 } from '../models/Persona.js';
 
 export class PersonaRepository {
@@ -18,6 +20,8 @@ export class PersonaRepository {
       voice_id: row.voice_id ?? undefined,
       default_disclaimer: row.default_disclaimer ?? undefined,
       rag_filters: this.parseJson(row.rag_filters),
+      tools: this.parseJson(row.tools) as PersonaToolsConfig | null | undefined,
+      matching_rules: this.parseJson(row.matching_rules) as PersonaMatchingRules | null | undefined,
       created_at: row.created_at,
       updated_at: row.updated_at
     };
@@ -79,7 +83,7 @@ export class PersonaRepository {
 
   async create(data: CreatePersonaData): Promise<Persona> {
     const result = await sql`
-      INSERT INTO personas (slug, display_name, description, system_prompt, style_guidelines, voice_id, default_disclaimer, rag_filters)
+      INSERT INTO personas (slug, display_name, description, system_prompt, style_guidelines, voice_id, default_disclaimer, rag_filters, tools, matching_rules)
       VALUES (
         ${data.slug},
         ${data.display_name},
@@ -88,7 +92,9 @@ export class PersonaRepository {
         ${data.style_guidelines ? JSON.stringify(data.style_guidelines) : null}::jsonb,
         ${data.voice_id ?? null},
         ${data.default_disclaimer ?? null},
-        ${data.rag_filters ? JSON.stringify(data.rag_filters) : null}::jsonb
+        ${data.rag_filters ? JSON.stringify(data.rag_filters) : null}::jsonb,
+        ${data.tools ? JSON.stringify(data.tools) : null}::jsonb,
+        ${data.matching_rules ? JSON.stringify(data.matching_rules) : null}::jsonb
       )
       RETURNING *
     `;
@@ -110,7 +116,9 @@ export class PersonaRepository {
       style_guidelines: updates.style_guidelines ?? current.style_guidelines ?? null,
       voice_id: updates.voice_id ?? current.voice_id ?? null,
       default_disclaimer: updates.default_disclaimer ?? current.default_disclaimer ?? null,
-      rag_filters: updates.rag_filters ?? current.rag_filters ?? null
+      rag_filters: updates.rag_filters ?? current.rag_filters ?? null,
+      tools: updates.tools ?? current.tools ?? null,
+      matching_rules: updates.matching_rules ?? current.matching_rules ?? null
     };
 
     const result = await sql`
@@ -124,6 +132,8 @@ export class PersonaRepository {
         voice_id = ${merged.voice_id},
         default_disclaimer = ${merged.default_disclaimer},
         rag_filters = ${merged.rag_filters ? JSON.stringify(merged.rag_filters) : null}::jsonb,
+        tools = ${merged.tools ? JSON.stringify(merged.tools) : null}::jsonb,
+        matching_rules = ${merged.matching_rules ? JSON.stringify(merged.matching_rules) : null}::jsonb,
         updated_at = NOW()
       WHERE id = ${id}
       RETURNING *

@@ -52,6 +52,11 @@ export class UserProfileRepository {
                 persona_id: updates.persona_id ?? currentProfile.persona_id,
                 persona_preferences: updates.persona_preferences ?? currentProfile.persona_preferences ?? null,
                 persona_assigned_at: updates.persona_assigned_at ?? currentProfile.persona_assigned_at,
+                communication_style: updates.communication_style ?? currentProfile.communication_style,
+                content_format_preference: updates.content_format_preference ?? currentProfile.content_format_preference,
+                engagement_frequency: updates.engagement_frequency ?? currentProfile.engagement_frequency,
+                learning_style: updates.learning_style ?? currentProfile.learning_style,
+                interest_tags: updates.interest_tags ?? currentProfile.interest_tags,
                 completed_at: updates.completed_at ?? currentProfile.completed_at
             };
             // Atualizar no banco
@@ -67,6 +72,11 @@ export class UserProfileRepository {
           persona_id = ${updatedData.persona_id},
           persona_preferences = ${updatedData.persona_preferences ? JSON.stringify(updatedData.persona_preferences) : null}::jsonb,
           persona_assigned_at = ${updatedData.persona_assigned_at},
+          communication_style = ${updatedData.communication_style},
+          content_format_preference = ${updatedData.content_format_preference},
+          engagement_frequency = ${updatedData.engagement_frequency},
+          learning_style = ${updatedData.learning_style},
+          interest_tags = ${updatedData.interest_tags ? JSON.stringify(updatedData.interest_tags) : null}::jsonb,
           completed_at = ${updatedData.completed_at},
           updated_at = NOW()
         WHERE whatsapp_number = ${whatsappNumber}
@@ -131,6 +141,11 @@ export class UserProfileRepository {
             persona_id: row.persona_id,
             persona_preferences: row.persona_preferences ? (typeof row.persona_preferences === 'string' ? JSON.parse(row.persona_preferences) : row.persona_preferences) : null,
             persona_assigned_at: row.persona_assigned_at,
+            communication_style: row.communication_style,
+            content_format_preference: row.content_format_preference,
+            engagement_frequency: row.engagement_frequency,
+            learning_style: row.learning_style,
+            interest_tags: row.interest_tags ? (typeof row.interest_tags === 'string' ? JSON.parse(row.interest_tags) : row.interest_tags) : undefined,
             created_at: row.created_at,
             updated_at: row.updated_at,
             completed_at: row.completed_at

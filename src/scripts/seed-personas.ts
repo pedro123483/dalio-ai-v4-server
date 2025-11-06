@@ -25,6 +25,15 @@ interface SeedPersonaDefinition {
   defaultDisclaimer?: string | null;
   style_guidelines?: Record<string, unknown>;
   rag_filters?: Record<string, unknown>;
+  tools?: { allowed?: string[]; forced?: string[] };
+  matching_rules?: {
+    baseScore?: number;
+    preferredCommunicationStyles?: string[];
+    preferredContentFormats?: string[];
+    preferredEngagementFrequencies?: string[];
+    preferredLearningStyles?: string[];
+    preferredInterestTags?: string[];
+  };
 }
 
 function buildPrompt(base: string, extraInstructions: string): string {
@@ -53,6 +62,16 @@ const personas: SeedPersonaDefinition[] = [
     rag_filters: {
       segments: ['gen_z', 'brasil'],
       themes: ['educacao_financeira', 'investimentos_basicos']
+    },
+    tools: {
+      allowed: ['calc_compound_interest']
+    },
+    matching_rules: {
+      baseScore: 0,
+      preferredCommunicationStyles: ['Amigão que puxa papo'],
+      preferredContentFormats: ['Mensagens curtas', 'Resumo com links para estudar depois'],
+      preferredEngagementFrequencies: ['Algumas vezes na semana', 'Só quando eu chamar'],
+      preferredInterestTags: ['Finanças do dia a dia', 'Ganhar renda extra']
     }
   },
   {
@@ -73,6 +92,17 @@ const personas: SeedPersonaDefinition[] = [
     rag_filters: {
       segments: ['gen_z', 'planejamento'],
       themes: ['renda_fixa', 'organizacao_financeira']
+    },
+    tools: {
+      allowed: ['budget_planner', 'calc_compound_interest']
+    },
+    matching_rules: {
+      baseScore: 1,
+      preferredCommunicationStyles: ['Mentor calmo e organizado'],
+      preferredContentFormats: ['Passo a passo detalhado'],
+      preferredEngagementFrequencies: ['Algumas vezes na semana', 'Quero lembretes quando algo importante acontecer'],
+      preferredLearningStyles: ['Prefiro referências e fontes', 'Curto planilhas e números'],
+      preferredInterestTags: ['Renda fixa', 'Planejamento para estudar fora', 'Finanças do dia a dia']
     }
   },
   {
@@ -93,6 +123,17 @@ const personas: SeedPersonaDefinition[] = [
     rag_filters: {
       segments: ['gen_z', 'tech'],
       themes: ['criptomoedas', 'fintech', 'inovacao']
+    },
+    tools: {
+      allowed: ['crypto_risk_pulse', 'calc_compound_interest']
+    },
+    matching_rules: {
+      baseScore: 1.5,
+      preferredCommunicationStyles: ['Geek empolgado por tecnologia'],
+      preferredContentFormats: ['Resumo com links para estudar depois'],
+      preferredEngagementFrequencies: ['Quero lembretes quando algo importante acontecer'],
+      preferredLearningStyles: ['Aprendo melhor com exemplos reais', 'Quero desafios e missões semanais'],
+      preferredInterestTags: ['Criptomoedas', 'ETFs globais', 'Ganhar renda extra']
     }
   }
 ];
@@ -109,7 +150,9 @@ async function upsertPersona(definition: SeedPersonaDefinition) {
       voice_id: definition.voice_id,
       default_disclaimer: definition.defaultDisclaimer,
       style_guidelines: definition.style_guidelines,
-      rag_filters: definition.rag_filters
+      rag_filters: definition.rag_filters,
+      tools: definition.tools,
+      matching_rules: definition.matching_rules
     });
     console.log(`✅ Persona criada: ${definition.slug}`);
     return;
@@ -122,7 +165,9 @@ async function upsertPersona(definition: SeedPersonaDefinition) {
     voice_id: definition.voice_id,
     default_disclaimer: definition.defaultDisclaimer,
     style_guidelines: definition.style_guidelines,
-    rag_filters: definition.rag_filters
+    rag_filters: definition.rag_filters,
+    tools: definition.tools,
+    matching_rules: definition.matching_rules
   });
 
   console.log(`🔄 Persona atualizada: ${definition.slug}`);

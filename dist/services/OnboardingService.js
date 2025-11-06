@@ -1,5 +1,19 @@
 import userProfileRepository from '../repositories/UserProfileRepository.js';
 import { OnboardingStep, ONBOARDING_QUESTIONS } from '../models/UserProfile.js';
+import personaService from './PersonaService.js';
+function getQuestion(step) {
+    return ONBOARDING_QUESTIONS.find((question) => question.step === step);
+}
+function formatQuestion(question) {
+    const base = question.question;
+    if (question.type === 'single_choice' && question.options) {
+        return `${base}\n\nOpções: ${question.options.join(', ')}`;
+    }
+    if (question.type === 'multi_choice' && question.options) {
+        return `${base}\n\nOpções: ${question.options.join(', ')}`;
+    }
+    return base;
+}
 /**
  * Service para gerenciar o fluxo de onboarding do usuário
  */
@@ -23,15 +37,18 @@ export class OnboardingService {
     async startOnboarding(whatsappNumber) {
         try {
             const profile = await userProfileRepository.findOrCreateProfile(whatsappNumber);
-            if (profile.profile_step === 0) {
-                // Atualizar para step 1 e retornar primeira pergunta
+            if (profile.profile_step === OnboardingStep.NOT_STARTED) {
                 await userProfileRepository.updateProfile(whatsappNumber, {
                     profile_step: OnboardingStep.AGE
                 });
-                return ONBOARDING_QUESTIONS[1];
+                const firstQuestion = getQuestion(OnboardingStep.AGE);
+                return firstQuestion ? formatQuestion(firstQuestion) : 'Vamos começar! Quantos anos você tem?';
             }
-            // Se já está em algum step, retornar a pergunta atual
-            return ONBOARDING_QUESTIONS[profile.profile_step];
+            const currentQuestion = getQuestion(profile.profile_step);
+            if (!currentQuestion) {
+                return 'Vamos começar! Quantos anos você tem?';
+            }
+            return formatQuestion(currentQuestion);
         }
         catch (error) {
             console.error('Erro ao iniciar onboarding:', error);
@@ -45,36 +62,51 @@ export class OnboardingService {
         try {
             const profile = await userProfileRepository.findOrCreateProfile(whatsappNumber);
             const currentStep = profile.profile_step;
+            const currentQuestion = getQuestion(currentStep);
+            if (!currentQuestion) {
+                return {
+                    message: '❌ Não consegui identificar a próxima pergunta. Vamos voltar ao início? Quantos anos você tem?',
+                    completed: false,
+                    error: 'Step inválido'
+                };
+            }
             // Validar e salvar resposta com base no step atual
-            const validationResult = this.validateResponse(currentStep, response);
+            const validationResult = this.validateResponse(currentQuestion, response);
             if (!validationResult.valid) {
                 return {
-                    message: `❌ ${validationResult.error}\n\n${ONBOARDING_QUESTIONS[currentStep]}`,
+                    message: `❌ ${validationResult.error}\n\n${formatQuestion(currentQuestion)}`,
                     completed: false,
                     error: validationResult.error
                 };
             }
             // Atualizar perfil com a resposta validada
-            const updateData = this.buildUpdateData(currentStep, validationResult.value);
-            if (currentStep < OnboardingStep.COMPLETED - 1) {
-                // Avançar para o próximo step
-                updateData.profile_step = currentStep + 1;
-                await userProfileRepository.updateProfile(whatsappNumber, updateData);
+            const updateData = this.buildUpdateData(currentQuestion, validationResult.value);
+            if (currentStep < OnboardingStep.LEARNING_STYLE) {
+                const nextStep = (currentStep + 1);
+                updateData.profile_step = nextStep;
+                const updatedProfile = await userProfileRepository.updateProfile(whatsappNumber, updateData);
+                await personaService.evaluatePersonaForProfile(updatedProfile, whatsappNumber, {
+                    assignedBy: 'onboarding',
+                    reason: `onboarding-step-${nextStep}`
+                });
+                const nextQuestion = getQuestion(nextStep);
                 return {
-                    message: ONBOARDING_QUESTIONS[currentStep + 1],
+                    message: nextQuestion ? formatQuestion(nextQuestion) : 'Quase lá! Me conta mais sobre você.',
                     completed: false
                 };
             }
-            else {
-                // Último step - marcar como completo
-                updateData.profile_step = OnboardingStep.COMPLETED;
-                updateData.completed_at = new Date();
-                await userProfileRepository.updateProfile(whatsappNumber, updateData);
-                return {
-                    message: this.generateCompletionMessage(profile),
-                    completed: true
-                };
-            }
+            updateData.profile_step = OnboardingStep.COMPLETED;
+            updateData.completed_at = new Date();
+            const updatedProfile = await userProfileRepository.updateProfile(whatsappNumber, updateData);
+            await personaService.evaluatePersonaForProfile(updatedProfile, whatsappNumber, {
+                assignedBy: 'onboarding',
+                reason: 'onboarding-completed',
+                force: true
+            });
+            return {
+                message: this.generateCompletionMessage(updatedProfile),
+                completed: true
+            };
         }
         catch (error) {
             console.error('Erro ao processar resposta:', error);
@@ -88,10 +120,10 @@ export class OnboardingService {
     /**
      * Valida a resposta do usuário com base no step
      */
-    validateResponse(step, response) {
+    validateResponse(question, response) {
         const trimmedResponse = response.trim();
-        switch (step) {
-            case OnboardingStep.AGE:
+        switch (question.step) {
+            case OnboardingStep.AGE: {
                 const age = parseInt(trimmedResponse);
                 if (isNaN(age) || age < 13 || age > 120) {
                     return {
@@ -100,7 +132,8 @@ export class OnboardingService {
                     };
                 }
                 return { valid: true, value: age };
-            case OnboardingStep.RISK_TOLERANCE:
+            }
+            case OnboardingStep.RISK_TOLERANCE: {
                 const riskNormalized = this.normalizeRiskTolerance(trimmedResponse);
                 if (!riskNormalized) {
                     return {
@@ -109,12 +142,13 @@ export class OnboardingService {
                     };
                 }
                 return { valid: true, value: riskNormalized };
-            case OnboardingStep.GOALS:
+            }
+            case OnboardingStep.GOALS: {
                 const goals = trimmedResponse
                     .split(',')
-                    .map(g => g.trim())
-                    .filter(g => g.length > 0)
-                    .slice(0, 3); // Máximo 3 objetivos
+                    .map((g) => g.trim())
+                    .filter((g) => g.length > 0)
+                    .slice(0, question.maxItems ?? 3);
                 if (goals.length === 0) {
                     return {
                         valid: false,
@@ -122,7 +156,8 @@ export class OnboardingService {
                     };
                 }
                 return { valid: true, value: goals };
-            case OnboardingStep.INCOME_RANGE:
+            }
+            case OnboardingStep.INCOME_RANGE: {
                 const incomeRange = this.normalizeIncomeRange(trimmedResponse);
                 if (!incomeRange) {
                     return {
@@ -131,7 +166,8 @@ export class OnboardingService {
                     };
                 }
                 return { valid: true, value: incomeRange };
-            case OnboardingStep.EXPERIENCE_LEVEL:
+            }
+            case OnboardingStep.EXPERIENCE_LEVEL: {
                 const experience = this.normalizeExperienceLevel(trimmedResponse);
                 if (!experience) {
                     return {
@@ -140,6 +176,30 @@ export class OnboardingService {
                     };
                 }
                 return { valid: true, value: experience };
+            }
+            case OnboardingStep.COMMUNICATION_STYLE:
+            case OnboardingStep.CONTENT_FORMAT:
+            case OnboardingStep.ENGAGEMENT_FREQUENCY:
+            case OnboardingStep.LEARNING_STYLE: {
+                const normalized = this.normalizeChoice(trimmedResponse, question.options);
+                if (!normalized) {
+                    return {
+                        valid: false,
+                        error: 'Escolha uma das opções sugeridas. Você pode copiar exatamente o texto que preferir.'
+                    };
+                }
+                return { valid: true, value: normalized };
+            }
+            case OnboardingStep.INTEREST_TOPICS: {
+                const selections = this.normalizeMultiChoice(trimmedResponse, question.options ?? [], question.maxItems ?? 4);
+                if (selections.length === 0) {
+                    return {
+                        valid: false,
+                        error: 'Escolha pelo menos um tema. Pode digitar os nomes separados por vírgula.'
+                    };
+                }
+                return { valid: true, value: selections };
+            }
             default:
                 return { valid: false, error: 'Step inválido' };
         }
@@ -198,11 +258,52 @@ export class OnboardingService {
         }
         return null;
     }
+    normalizeChoice(response, options) {
+        if (!options || options.length === 0) {
+            return response;
+        }
+        const normalized = response.toLowerCase();
+        const exact = options.find((option) => option.toLowerCase() === normalized);
+        if (exact) {
+            return exact;
+        }
+        const partial = options.find((option) => option.toLowerCase().includes(normalized) || normalized.includes(option.toLowerCase()));
+        return partial ?? null;
+    }
+    normalizeMultiChoice(response, options, maxItems) {
+        const items = response
+            .split(',')
+            .map((item) => item.trim())
+            .filter((item) => item.length > 0);
+        if (items.length === 0) {
+            return [];
+        }
+        const normalizedOptions = options.map((option) => option.toLowerCase());
+        const selections = [];
+        for (const item of items) {
+            if (selections.length >= maxItems) {
+                break;
+            }
+            const lower = item.toLowerCase();
+            const exactIdx = normalizedOptions.findIndex((opt) => opt === lower);
+            if (exactIdx >= 0) {
+                selections.push(options[exactIdx]);
+                continue;
+            }
+            const partialIdx = normalizedOptions.findIndex((opt) => opt.includes(lower) || lower.includes(opt));
+            if (partialIdx >= 0) {
+                selections.push(options[partialIdx]);
+                continue;
+            }
+            selections.push(item);
+        }
+        return selections.slice(0, maxItems);
+    }
     /**
      * Constrói objeto de atualização com base no step
      */
-    buildUpdateData(step, value) {
-        switch (step) {
+    buildUpdateData(question, value) {
+        switch (question.step) {
             case OnboardingStep.AGE:
                 return { age: value };
             case OnboardingStep.RISK_TOLERANCE:
@@ -213,6 +314,16 @@ export class OnboardingService {
                 return { income_range: value };
             case OnboardingStep.EXPERIENCE_LEVEL:
                 return { experience_level: value };
+            case OnboardingStep.COMMUNICATION_STYLE:
+                return { communication_style: value };
+            case OnboardingStep.CONTENT_FORMAT:
+                return { content_format_preference: value };
+            case OnboardingStep.ENGAGEMENT_FREQUENCY:
+                return { engagement_frequency: value };
+            case OnboardingStep.INTEREST_TOPICS:
+                return { interest_tags: value };
+            case OnboardingStep.LEARNING_STYLE:
+                return { learning_style: value };
             default:
                 return {};
         }
@@ -228,9 +339,14 @@ export class OnboardingService {
 • Perfil ${profile.risk_tolerance}
 • Renda: ${profile.income_range}
 • Experiência: ${profile.experience_level}
+• Vibe de conversa: ${profile.communication_style ?? 'Amigão genérico'}
+• Formato preferido: ${profile.content_format_preference ?? 'Mensagens curtas'}
 
 🎯 Seus objetivos:
 ${profile.goals?.map((g, i) => `${i + 1}. ${g}`).join('\n')}
+
+💡 Temas favoritos: ${(profile.interest_tags ?? []).join(', ') || 'vamos descobrir juntos!'}
+🧠 Estilo de aprendizado: ${profile.learning_style ?? 'a gente ajusta pelo caminho'}
 
 💡 Agora pode me perguntar sobre investimentos, tipo:
 • "Como investir em ações?"

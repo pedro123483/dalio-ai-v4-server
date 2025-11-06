@@ -1,5 +1,6 @@
 import { Request, Response } from "express";
 import { generateText } from "ai";
+import type { Tool } from "ai";
 import { openai } from "@ai-sdk/openai";
 import fs from "fs";
 import path from "path";
@@ -62,12 +63,47 @@ function formatStyleGuidelines(guidelines?: Record<string, unknown> | null): str
   return `\n\n**INSTRUÇÕES DE ESTILO DA PERSONA:**\n${formattedEntries}`;
 }
 
+function buildToolMetadata(
+  response: any,
+  baseMetadata?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  if (!response) {
+    return baseMetadata;
+  }
+
+  const toolCalls = Array.isArray(response.toolCalls)
+    ? response.toolCalls.map((call: any) => ({
+        id: call?.toolCallId ?? call?.id ?? call?.toolName ?? call?.name,
+        name: call?.toolName ?? call?.name ?? 'tool',
+        input: call?.args ?? call?.input ?? null
+      }))
+    : undefined;
+
+  const toolResults = Array.isArray(response.toolResults)
+    ? response.toolResults.map((result: any) => ({
+        name: result?.toolName ?? result?.id ?? 'tool',
+        output: result?.result ?? result?.output ?? null
+      }))
+    : undefined;
+
+  if ((!toolCalls || toolCalls.length === 0) && (!toolResults || toolResults.length === 0)) {
+    return baseMetadata;
+  }
+
+  return {
+    ...(baseMetadata ?? {}),
+    toolCalls,
+    toolResults
+  };
+}
+
 // Função para gerar prompt com contexto da conversa, perfil do usuário e RAG
 async function generateContextualPrompt(whatsappNumber: string, currentMessage: string): Promise<{
   systemPrompt: string;
   userPrompt: string;
   persona: Persona | null;
   userProfile: UserProfile | null;
+  tools: Record<string, Tool<any, any>> | undefined;
 }> {
   try {
     const { persona, profile: ensuredProfile } = await personaService.ensurePersonaForUser(whatsappNumber, {
@@ -76,6 +112,7 @@ async function generateContextualPrompt(whatsappNumber: string, currentMessage: 
     });
 
     const userProfile = ensuredProfile ?? await onboardingService.getUserProfile(whatsappNumber);
+    const personaTools = personaService.getToolsForPersona(persona);
 
     // 1. BUSCAR CONHECIMENTO RELEVANTE (RAG)
     console.log(`🔍 Buscando conhecimento relevante para: "${currentMessage.substring(0, 50)}..."`);
@@ -116,6 +153,11 @@ async function generateContextualPrompt(whatsappNumber: string, currentMessage: 
 - Faixa de Renda: ${userProfile.income_range}
 - Experiência: ${userProfile.experience_level}
 - Objetivos: ${userProfile.goals?.join(', ')}
+- Estilo de Comunicação Preferido: ${userProfile.communication_style ?? 'Amigão que puxa papo'}
+- Formato de Conteúdo Favorito: ${userProfile.content_format_preference ?? 'Mensagens curtas'}
+- Frequência Desejada de Contato: ${userProfile.engagement_frequency ?? 'Sob demanda'}
+- Estilo de Aprendizado: ${userProfile.learning_style ?? 'Aprende melhor com exemplos práticos'}
+- Temas de Interesse: ${(userProfile.interest_tags ?? []).join(', ') || 'vamos descobrir juntos'}
 
 Use essas informações para personalizar suas respostas e dar dicas mais relevantes para o perfil do usuário.`;
     }
@@ -145,7 +187,8 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
       systemPrompt: enhancedSystemPrompt,
       userPrompt: contextText + `USUÁRIO: ${currentMessage}`,
       persona: persona ?? null,
-      userProfile: userProfile ?? null
+      userProfile: userProfile ?? null,
+      tools: personaTools
     };
   } catch (error) {
     console.error('Erro ao gerar contexto:', error);
@@ -154,7 +197,8 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
       systemPrompt: DALIO_AI_PROMPT,
       userPrompt: `Responde a seguinte mensagem: ${currentMessage}`,
       persona: null,
-      userProfile: null
+      userProfile: null,
+      tools: undefined
     };
   }
 }
@@ -692,7 +736,9 @@ export const handleWebhook = async (req: Request, res: Response) => {
         }
 
         // Gerar prompt com contexto da conversa
-        const { systemPrompt, userPrompt, persona } = await generateContextualPrompt(from, messageText);
+        const { systemPrompt, userPrompt, persona, tools: personaTools } = await generateContextualPrompt(from, messageText);
+
+        const activeTools = personaTools && Object.keys(personaTools).length > 0 ? personaTools : undefined;
 
         const personaVoiceId = persona?.voice_id ?? defaultVoiceId;
         const personaMetadata = persona
@@ -710,7 +756,11 @@ export const handleWebhook = async (req: Request, res: Response) => {
               system: systemPrompt,
               model: openai("gpt-4o-mini"),
               prompt: userPrompt,
+              tools: activeTools,
+              toolChoice: 'auto'
             });
+
+            const messageMetadata = buildToolMetadata(response, personaMetadata);
 
             // Gerar e enviar áudio com ElevenLabs
             await generateAndSendAudio(from, response.text, personaVoiceId);
@@ -723,7 +773,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
               true, 
               personaVoiceId,
               response.usage?.totalTokens,
-              personaMetadata
+              messageMetadata
             );
           } catch (error) {
             console.error("Erro ao gerar/enviar áudio:", error);
@@ -736,6 +786,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
                 system: systemPrompt,
               model: openai("gpt-4o-mini"),
                 prompt: userPrompt,
+                tools: activeTools,
+                toolChoice: 'auto'
               });
               
               await sendFallbackResponse(from, response.text);
@@ -748,7 +800,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
                 false, 
                 undefined,
                 response.usage?.totalTokens,
-                personaMetadata
+                buildToolMetadata(response, personaMetadata)
               );
             } catch (fallbackError) {
               console.error("Erro no fallback:", fallbackError);
@@ -761,6 +813,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
               system: systemPrompt,
             model: openai("gpt-4o-mini"),
               prompt: userPrompt,
+              tools: activeTools,
+              toolChoice: 'auto'
             });
 
             // Enviar resposta automática em partes
@@ -774,7 +828,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
               false, 
               undefined,
               response.usage?.totalTokens,
-              personaMetadata
+              buildToolMetadata(response, personaMetadata)
             );
           } catch (error) {
             console.error("Erro ao gerar resposta:", error);
