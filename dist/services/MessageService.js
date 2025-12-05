@@ -1,8 +1,9 @@
-import { ConversationRepository, MessageRepository } from '../repositories/index.js';
+import { ConversationRepository, MessageRepository, UserProfileRepository } from '../repositories/index.js';
 export class MessageService {
     constructor() {
         this.conversationRepo = new ConversationRepository();
         this.messageRepo = new MessageRepository();
+        this.userProfileRepo = new UserProfileRepository();
     }
     /**
      * Salva mensagem do usuário no banco de dados
@@ -19,12 +20,14 @@ export class MessageService {
                 }
                 convId = conversation.id;
             }
+            const profile = await this.userProfileRepo.findByWhatsappNumber(whatsappNumber);
             const messageData = {
                 conversation_id: convId,
                 whatsapp_number: whatsappNumber,
                 message_text: messageText,
                 message_type: messageType,
                 sender: 'user',
+                persona_id: profile?.persona_id,
                 metadata
             };
             const savedMessage = await this.messageRepo.create(messageData);
@@ -52,6 +55,7 @@ export class MessageService {
                 }
                 convId = conversation.id;
             }
+            const profile = await this.userProfileRepo.findByWhatsappNumber(whatsappNumber);
             const messageData = {
                 conversation_id: convId,
                 whatsapp_number: whatsappNumber,
@@ -62,6 +66,7 @@ export class MessageService {
                 tokens_used: tokensUsed,
                 has_audio: hasAudio,
                 voice_id: voiceId,
+                persona_id: profile?.persona_id,
                 metadata
             };
             const savedMessage = await this.messageRepo.create(messageData);

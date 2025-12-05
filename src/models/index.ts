@@ -14,10 +14,18 @@ export type {
 
 export type {
   UserProfile,
-  UserProfileUpdate
+  UserProfileUpdate,
+  OnboardingQuestion
 } from './UserProfile.js';
 
 export { OnboardingStep, ONBOARDING_QUESTIONS } from './UserProfile.js';
+
+export type {
+  Persona,
+  CreatePersonaData,
+  UpdatePersonaData,
+  UserPersonaHistory
+} from './Persona.js';
 
 export type {
   KnowledgeBase,

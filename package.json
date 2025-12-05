@@ -10,7 +10,8 @@
     "start": "node dist/index.js",
     "dev": "nodemon --exec \"node --loader ts-node/esm\" src/index.ts",
     "elevenlabs": "node --loader ts-node/esm elevenlabs.ts",
-    "seed:knowledge": "node --loader ts-node/esm src/scripts/seed-knowledge-base.ts"
+    "seed:knowledge": "node --loader ts-node/esm src/scripts/seed-knowledge-base.ts",
+    "seed:personas": "node --loader ts-node/esm src/scripts/seed-personas.ts"
   },
   "keywords": [],
   "author": "",

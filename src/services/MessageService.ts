@@ -1,13 +1,15 @@
-import { ConversationRepository, MessageRepository } from '../repositories/index.js';
+import { ConversationRepository, MessageRepository, UserProfileRepository } from '../repositories/index.js';
 import type { Message, CreateMessageData } from '../models/index.js';
 
 export class MessageService {
   private conversationRepo: ConversationRepository;
   private messageRepo: MessageRepository;
+  private userProfileRepo: UserProfileRepository;
 
   constructor() {
     this.conversationRepo = new ConversationRepository();
     this.messageRepo = new MessageRepository();
+    this.userProfileRepo = new UserProfileRepository();
   }
 
   /**
@@ -34,12 +36,15 @@ export class MessageService {
         convId = conversation.id;
       }
 
+      const profile = await this.userProfileRepo.findByWhatsappNumber(whatsappNumber);
+
       const messageData: CreateMessageData = {
         conversation_id: convId,
         whatsapp_number: whatsappNumber,
         message_text: messageText,
         message_type: messageType,
         sender: 'user',
+        persona_id: profile?.persona_id,
         metadata
       };
 
@@ -82,6 +87,8 @@ export class MessageService {
         convId = conversation.id;
       }
 
+      const profile = await this.userProfileRepo.findByWhatsappNumber(whatsappNumber);
+
       const messageData: CreateMessageData = {
         conversation_id: convId,
         whatsapp_number: whatsappNumber,
@@ -92,6 +99,7 @@ export class MessageService {
         tokens_used: tokensUsed,
         has_audio: hasAudio,
         voice_id: voiceId,
+        persona_id: profile?.persona_id,
         metadata
       };
 

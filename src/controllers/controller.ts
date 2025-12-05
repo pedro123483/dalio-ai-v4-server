@@ -1,14 +1,16 @@
 import { Request, Response } from "express";
 import { generateText } from "ai";
+import type { Tool } from "ai";
 import { openai } from "@ai-sdk/openai";
 import fs from "fs";
 import path from "path";
 import { ElevenLabsClient } from "@elevenlabs/elevenlabs-js";
 import dotenv from "dotenv";
-import { conversationService, messageService } from "../services/index.js";
+import { conversationService, messageService, personaService } from "../services/index.js";
 import onboardingService from "../services/OnboardingService.js";
 import embeddingService from "../services/EmbeddingService.js";
 import { DALIO_AI_PROMPT } from "../lib/utils/prompt.js";
+import type { Persona, UserProfile } from "../models/index.js";
 
 dotenv.config();
 
@@ -37,12 +39,81 @@ function getElevenLabsClient(): ElevenLabsClient {
   return elevenlabs;
 }
 
+function formatStyleGuidelines(guidelines?: Record<string, unknown> | null): string {
+  if (!guidelines || Object.keys(guidelines).length === 0) {
+    return '';
+  }
+
+  const formattedEntries = Object.entries(guidelines)
+    .map(([key, value]) => {
+      const normalizedKey = key.replace(/_/g, ' ');
+
+      if (Array.isArray(value)) {
+        return `- ${normalizedKey}: ${value.join(', ')}`;
+      }
+
+      if (typeof value === 'object' && value !== null) {
+        return `- ${normalizedKey}: ${JSON.stringify(value)}`;
+      }
+
+      return `- ${normalizedKey}: ${String(value)}`;
+    })
+    .join('\n');
+
+  return `\n\n**INSTRUÇÕES DE ESTILO DA PERSONA:**\n${formattedEntries}`;
+}
+
+function buildToolMetadata(
+  response: any,
+  baseMetadata?: Record<string, unknown>
+): Record<string, unknown> | undefined {
+  if (!response) {
+    return baseMetadata;
+  }
+
+  const toolCalls = Array.isArray(response.toolCalls)
+    ? response.toolCalls.map((call: any) => ({
+        id: call?.toolCallId ?? call?.id ?? call?.toolName ?? call?.name,
+        name: call?.toolName ?? call?.name ?? 'tool',
+        input: call?.args ?? call?.input ?? null
+      }))
+    : undefined;
+
+  const toolResults = Array.isArray(response.toolResults)
+    ? response.toolResults.map((result: any) => ({
+        name: result?.toolName ?? result?.id ?? 'tool',
+        output: result?.result ?? result?.output ?? null
+      }))
+    : undefined;
+
+  if ((!toolCalls || toolCalls.length === 0) && (!toolResults || toolResults.length === 0)) {
+    return baseMetadata;
+  }
+
+  return {
+    ...(baseMetadata ?? {}),
+    toolCalls,
+    toolResults
+  };
+}
+
 // Função para gerar prompt com contexto da conversa, perfil do usuário e RAG
 async function generateContextualPrompt(whatsappNumber: string, currentMessage: string): Promise<{
   systemPrompt: string;
   userPrompt: string;
+  persona: Persona | null;
+  userProfile: UserProfile | null;
+  tools: Record<string, Tool<any, any>> | undefined;
 }> {
   try {
+    const { persona, profile: ensuredProfile } = await personaService.ensurePersonaForUser(whatsappNumber, {
+      assignedBy: 'contextual-prompt',
+      reason: 'ensure-persona-before-response'
+    });
+
+    const userProfile = ensuredProfile ?? await onboardingService.getUserProfile(whatsappNumber);
+    const personaTools = personaService.getToolsForPersona(persona);
+
     // 1. BUSCAR CONHECIMENTO RELEVANTE (RAG)
     console.log(`🔍 Buscando conhecimento relevante para: "${currentMessage.substring(0, 50)}..."`);
     const relevantContent = await embeddingService.searchRelevantContent(
@@ -64,14 +135,15 @@ async function generateContextualPrompt(whatsappNumber: string, currentMessage: 
       console.log('⚠️ Nenhum documento relevante encontrado na base');
     }
     
-    // 2. BUSCAR PERFIL DO USUÁRIO
-    const userProfile = await onboardingService.getUserProfile(whatsappNumber);
-    
-    // 3. BUSCAR HISTÓRICO DA CONVERSA
+    // 2. BUSCAR HISTÓRICO DA CONVERSA
     const context = await conversationService.getContextForAI(whatsappNumber, 6);
     
-    // 4. MONTAR PROMPT DO SISTEMA COM TODAS AS INFORMAÇÕES
-    let enhancedSystemPrompt = DALIO_AI_PROMPT;
+    // 3. MONTAR PROMPT DO SISTEMA COM TODAS AS INFORMAÇÕES
+    let enhancedSystemPrompt = persona?.system_prompt ?? DALIO_AI_PROMPT;
+
+    if (persona?.style_guidelines) {
+      enhancedSystemPrompt += formatStyleGuidelines(persona.style_guidelines);
+    }
     
     // Adicionar perfil do usuário
     if (userProfile && userProfile.profile_step >= 6) {
@@ -81,6 +153,11 @@ async function generateContextualPrompt(whatsappNumber: string, currentMessage: 
 - Faixa de Renda: ${userProfile.income_range}
 - Experiência: ${userProfile.experience_level}
 - Objetivos: ${userProfile.goals?.join(', ')}
+- Estilo de Comunicação Preferido: ${userProfile.communication_style ?? 'Amigão que puxa papo'}
+- Formato de Conteúdo Favorito: ${userProfile.content_format_preference ?? 'Mensagens curtas'}
+- Frequência Desejada de Contato: ${userProfile.engagement_frequency ?? 'Sob demanda'}
+- Estilo de Aprendizado: ${userProfile.learning_style ?? 'Aprende melhor com exemplos práticos'}
+- Temas de Interesse: ${(userProfile.interest_tags ?? []).join(', ') || 'vamos descobrir juntos'}
 
 Use essas informações para personalizar suas respostas e dar dicas mais relevantes para o perfil do usuário.`;
     }
@@ -89,6 +166,10 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
     if (ragContext) {
       enhancedSystemPrompt += ragContext;
       enhancedSystemPrompt += `\n**IMPORTANTE:** Use o conhecimento acima para embasar suas respostas. Cite as fontes quando relevante (ex: "Segundo a B3..." ou "De acordo com o Nubank...").`;
+    }
+
+    if (persona?.default_disclaimer) {
+      enhancedSystemPrompt += `\n\n**LEMBRE-SE:** ${persona.default_disclaimer}`;
     }
     
     // Montar contexto da conversa
@@ -104,14 +185,20 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
 
     return {
       systemPrompt: enhancedSystemPrompt,
-      userPrompt: contextText + `USUÁRIO: ${currentMessage}`
+      userPrompt: contextText + `USUÁRIO: ${currentMessage}`,
+      persona: persona ?? null,
+      userProfile: userProfile ?? null,
+      tools: personaTools
     };
   } catch (error) {
     console.error('Erro ao gerar contexto:', error);
     // Fallback para mensagem sem contexto RAG
     return {
       systemPrompt: DALIO_AI_PROMPT,
-      userPrompt: `Responde a seguinte mensagem: ${currentMessage}`
+      userPrompt: `Responde a seguinte mensagem: ${currentMessage}`,
+      persona: null,
+      userProfile: null,
+      tools: undefined
     };
   }
 }
@@ -119,6 +206,10 @@ Use essas informações para personalizar suas respostas e dar dicas mais releva
 // Função para salvar mensagem do usuário
 async function saveUserMessage(whatsappNumber: string, messageText: string, messageType: string = 'text'): Promise<void> {
   try {
+    await personaService.ensurePersonaForUser(whatsappNumber, {
+      assignedBy: 'message-log',
+      reason: 'user-message'
+    });
     // Buscar ou criar conversa usando o novo service
     const conversation = await conversationService.getOrCreateConversation(whatsappNumber);
     
@@ -136,7 +227,8 @@ async function saveBotMessage(
   aiModel: string = 'gpt-4o-mini',
   hasAudio: boolean = false,
   voiceId?: string,
-  tokensUsed?: number
+  tokensUsed?: number,
+  metadata?: any
 ): Promise<void> {
   try {
     // Salvar mensagem do bot usando o novo messageService
@@ -146,7 +238,9 @@ async function saveBotMessage(
       aiModel, 
       hasAudio, 
       voiceId, 
-      tokensUsed
+      tokensUsed,
+      undefined,
+      metadata
     );
   } catch (error) {
     console.error('Erro ao salvar mensagem do bot:', error);
@@ -642,7 +736,14 @@ export const handleWebhook = async (req: Request, res: Response) => {
         }
 
         // Gerar prompt com contexto da conversa
-        const { systemPrompt, userPrompt } = await generateContextualPrompt(from, messageText);
+        const { systemPrompt, userPrompt, persona, tools: personaTools } = await generateContextualPrompt(from, messageText);
+
+        const activeTools = personaTools && Object.keys(personaTools).length > 0 ? personaTools : undefined;
+
+        const personaVoiceId = persona?.voice_id ?? defaultVoiceId;
+        const personaMetadata = persona
+          ? { personaId: persona.id, personaSlug: persona.slug }
+          : undefined;
 
         // Verificar se o usuário quer um áudio
         if (
@@ -655,10 +756,14 @@ export const handleWebhook = async (req: Request, res: Response) => {
               system: systemPrompt,
               model: openai("gpt-4o-mini"),
               prompt: userPrompt,
+              tools: activeTools,
+              toolChoice: 'auto'
             });
 
+            const messageMetadata = buildToolMetadata(response, personaMetadata);
+
             // Gerar e enviar áudio com ElevenLabs
-            await generateAndSendAudio(from, response.text, "bJrNspxJVFovUxNBQ0wh");
+            await generateAndSendAudio(from, response.text, personaVoiceId);
 
             // Salvar resposta do bot no banco
             await saveBotMessage(
@@ -666,8 +771,9 @@ export const handleWebhook = async (req: Request, res: Response) => {
               response.text, 
               "gpt-4o-mini", 
               true, 
-              "bJrNspxJVFovUxNBQ0wh",
-              response.usage?.totalTokens
+              personaVoiceId,
+              response.usage?.totalTokens,
+              messageMetadata
             );
           } catch (error) {
             console.error("Erro ao gerar/enviar áudio:", error);
@@ -680,6 +786,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
                 system: systemPrompt,
               model: openai("gpt-4o-mini"),
                 prompt: userPrompt,
+                tools: activeTools,
+                toolChoice: 'auto'
               });
               
               await sendFallbackResponse(from, response.text);
@@ -691,7 +799,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
                 "gpt-4o-mini", 
                 false, 
                 undefined,
-                response.usage?.totalTokens
+                response.usage?.totalTokens,
+                buildToolMetadata(response, personaMetadata)
               );
             } catch (fallbackError) {
               console.error("Erro no fallback:", fallbackError);
@@ -704,6 +813,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
               system: systemPrompt,
             model: openai("gpt-4o-mini"),
               prompt: userPrompt,
+              tools: activeTools,
+              toolChoice: 'auto'
             });
 
             // Enviar resposta automática em partes
@@ -716,7 +827,8 @@ export const handleWebhook = async (req: Request, res: Response) => {
               "gpt-4o-mini", 
               false, 
               undefined,
-              response.usage?.totalTokens
+              response.usage?.totalTokens,
+              buildToolMetadata(response, personaMetadata)
             );
           } catch (error) {
             console.error("Erro ao gerar resposta:", error);
@@ -724,7 +836,7 @@ export const handleWebhook = async (req: Request, res: Response) => {
             await sendErrorResponse(from, errorMessage);
             
             // Salvar mensagem de erro
-            await saveBotMessage(from, errorMessage, "error");
+            await saveBotMessage(from, errorMessage, "error", false, undefined, undefined, personaMetadata);
           }
         }
       }
