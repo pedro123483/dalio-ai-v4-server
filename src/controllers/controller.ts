@@ -634,6 +634,31 @@ async function query(data: any) {
 	return await response.json();
 }
 
+// Detecta se o usuário quer mudar o perfil
+function isProfileChangeCommand(message: string): boolean {
+  const normalized = message.toLowerCase().trim();
+  const patterns = [
+    'mudar meu perfil',
+    'alterar meu perfil',
+    'alterar perfil',
+    'mudar perfil',
+    'refazer perfil',
+    'refazer meu perfil',
+    'trocar perfil',
+    'trocar meu perfil',
+    'atualizar perfil',
+    'atualizar meu perfil',
+    'resetar perfil',
+    'resetar meu perfil',
+    'recomeçar perfil',
+    'quero mudar meu perfil',
+    'quero alterar meu perfil',
+    'quero refazer meu perfil',
+    'quero atualizar meu perfil',
+  ];
+  return patterns.some(pattern => normalized.includes(pattern));
+}
+
 // Controller para verificação do webhook
 export const verifyWebhook = (req: Request, res: Response) => {
   const {
@@ -707,6 +732,24 @@ export const handleWebhook = async (req: Request, res: Response) => {
           
           // Se completou, seguir para o fluxo normal abaixo
           console.log(`✅ Onboarding completo para ${from}`);
+        }
+
+        // VERIFICAR SE USUÁRIO QUER MUDAR O PERFIL
+        if (!needsOnboarding && isProfileChangeCommand(messageText)) {
+          console.log(`🔄 Usuário ${from} solicitou mudança de perfil`);
+
+          await saveUserMessage(from, messageText, messageType);
+
+          const resetMessage = await onboardingService.resetProfile(from);
+          await sendWhatsAppMessage(from, resetMessage);
+          await saveBotMessage(from, resetMessage, 'profile-reset', false);
+
+          // Iniciar o onboarding novamente
+          const firstQuestion = await onboardingService.startOnboarding(from);
+          await sendWhatsAppMessage(from, firstQuestion);
+          await saveBotMessage(from, firstQuestion, 'onboarding', false);
+
+          continue;
         }
 
         // Verificar conteúdo malicioso com modelo customizado

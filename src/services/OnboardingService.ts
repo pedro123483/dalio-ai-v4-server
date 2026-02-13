@@ -425,7 +425,29 @@ ${profile.goals?.map((g, i) => `${i + 1}. ${g}`).join('\n')}
 • "Qual melhor investimento pra mim?"
 • "Como começar com criptomoedas?"
 
+🔄 Se quiser mudar seu perfil depois, é só mandar "quero mudar meu perfil"!
+
 Bora fazer sua grana render! 🚀💰`;
+  }
+
+  /**
+   * Reseta o perfil do usuário para refazer o onboarding
+   */
+  async resetProfile(whatsappNumber: string): Promise<string> {
+    try {
+      await userProfileRepository.updateProfile(whatsappNumber, {
+        profile_step: OnboardingStep.NOT_STARTED
+      });
+
+      return `🔄 Beleza! Vamos refazer seu perfil do zero!
+
+Suas respostas anteriores serão atualizadas conforme você responder as novas perguntas.
+
+Bora lá? 👇`;
+    } catch (error) {
+      console.error('Erro ao resetar perfil:', error);
+      throw error;
+    }
   }
 
   /**
